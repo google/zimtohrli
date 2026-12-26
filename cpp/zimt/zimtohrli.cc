@@ -575,11 +575,18 @@ std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
   CostMatrix cost_matrix(spec_a.num_steps, spec_b.num_steps);
   // Compute cost as cost as weighted sum of feature dimension norms to each
   // cell.
-  // kMul00 value below 1.0 reduces the cost of going in sync, advancing
-  // a and b traversal separately is a distance of 1. Purely geometrically
-  // sqrt(2) might be a good value, but this works better for an unknown
-  // reason (favoring a and b traversing together).
-  static const double kMul00 = 0.90394786214451761;
+  // kMul00 is the cost multiplier for advancing a and b in sync. Advancing only
+  // one of them has a multiplier of 1. Values below 2 favor going in sync,
+  // since one sync step replaces two separate steps. Purely geometrically
+  // sqrt(2) might be a good value.
+  //
+  // The original value, 0.904, was optimized when the path search was greedy.
+  // That search left the diagonal too easily with values above 1, so a low
+  // value probably compensated for it. The path search is now globally optimal
+  // and should need less compensation, so Jyrki Alakuijala raised the value
+  // slightly. The new value is an educated guess: it has not been optimized or
+  // validated against listening tests.
+  static const double kMul00 = 0.9375;  // 15/16, exact in binary.
 
   for (size_t spec_a_index = 1; spec_a_index < spec_a.num_steps;
        ++spec_a_index) {

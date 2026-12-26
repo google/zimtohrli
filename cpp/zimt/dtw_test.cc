@@ -38,7 +38,7 @@ TEST(DTW, DTWTest) {
 }
 
 // Must match kMul00 in DTW.
-constexpr double kSyncMul = 0.90394786214451761;
+constexpr double kSyncMul = 0.9375;
 
 // With values limited to 0 and 1 the cost of a cell is 0 or 1.
 double CellCost(const Spectrogram& a, const Spectrogram& b, size_t step_a,
