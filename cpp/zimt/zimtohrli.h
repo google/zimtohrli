@@ -490,6 +490,11 @@ float NSIM(const Spectrogram& a, const Spectrogram& b, size_t step_window,
 
 // Computes the DTW (https://en.wikipedia.org/wiki/Dynamic_time_warping)
 // between two arrays.
+//
+// Accumulates costs from the first steps to the last, then traces the cheapest
+// path from the last steps back to the first. The returned path is in
+// increasing order and, if both spectrograms have at least two steps, runs from
+// the first step pair to the last.
 std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
                                            const Spectrogram& spec_b);
 
