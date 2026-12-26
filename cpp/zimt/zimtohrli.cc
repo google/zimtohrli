@@ -586,6 +586,12 @@ std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
   // and should need less compensation, so Jyrki Alakuijala raised the value
   // slightly. The new value is an educated guess: it has not been optimized or
   // validated against listening tests.
+  //
+  // The value is kept below 1 because listeners expect both recordings to
+  // proceed at the same speed. The alignment should have some inertia towards
+  // equal time, and not follow every variation, be it noise or a real change of
+  // speed: listeners may hear such variations as defects, and following them
+  // too closely would hide them from the metric.
   static const double kMul00 = 0.9375;  // 15/16, exact in binary.
 
   for (size_t spec_a_index = 1; spec_a_index < spec_a.num_steps;
