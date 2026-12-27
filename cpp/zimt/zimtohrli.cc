@@ -582,10 +582,11 @@ std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
   //
   // The original value, 0.904, was optimized when the path search was greedy.
   // That search left the diagonal too easily with values above 1, so a low
-  // value probably compensated for it. The path search is now globally optimal
-  // and should need less compensation, so Jyrki Alakuijala raised the value
-  // slightly. The new value is an educated guess: it has not been optimized or
-  // validated against listening tests.
+  // value probably compensated for it. The path search now finds the cheapest
+  // of all paths that begin with a sync step, and should need less
+  // compensation, so Jyrki Alakuijala raised the value slightly. The new value
+  // is an educated guess: it has not been optimized or validated against
+  // listening tests.
   //
   // The value is kept below 1 because listeners expect both recordings to
   // proceed at the same speed. The alignment should have some inertia towards
