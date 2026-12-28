@@ -1,6 +1,6 @@
 FetchContent_Declare(armadillo
     EXCLUDE_FROM_ALL
-    GIT_REPOSITORY https://gitlab.com/conradsnicta/armadillo-code.git
+    GIT_REPOSITORY https://gitlab.com/armadillo-lib/armadillo-code.git
     GIT_TAG 15.2.6
 )
 set(BUILD_SMOKE_TEST OFF CACHE INTERNAL "")
