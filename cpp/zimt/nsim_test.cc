@@ -60,6 +60,21 @@ TEST(NSIM, NSIMTest) {
       1.0);
 }
 
+TEST(NSIM, WindowMeanKeepsPrecisionInLongSignals) {
+  // Half an hour of steps at 85 steps per second.
+  constexpr size_t kNumSteps = 153000;
+  constexpr size_t kNumChannels = 4;
+  // Loud at first and quiet at the end.
+  auto value = [](size_t step, size_t) {
+    return step < kNumSteps / 2 ? 80.0f : 0.1f;
+  };
+  const Spectrogram mean = WindowMean(kNumSteps, kNumChannels, 6, 2, value);
+  for (size_t channel = 1; channel < kNumChannels; ++channel) {
+    EXPECT_NEAR(mean[kNumSteps / 2 - 1][channel], 80.0f, 1e-5f);
+    EXPECT_NEAR(mean[kNumSteps - 1][channel], 0.1f, 1e-7f);
+  }
+}
+
 TEST(Zimtohrli, DistanceWithoutDtwReturnsZeroForIdenticalSpectrograms) {
   Spectrogram spec_a(10, 5);
   for (size_t step = 0; step < 10; ++step) {

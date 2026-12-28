@@ -569,14 +569,31 @@ std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
   // Sanity check that both spectrograms have the same number of feature
   // dimensions.
   assert_eq(spec_a.num_dims, spec_b.num_dims);
+  if (spec_a.num_steps == 0 || spec_b.num_steps == 0) {
+    return {};
+  }
   CostMatrix cost_matrix(spec_a.num_steps, spec_b.num_steps);
   // Compute cost as cost as weighted sum of feature dimension norms to each
   // cell.
-  // kMul00 value below 1.0 reduces the cost of going in sync, advancing
-  // a and b traversal separately is a distance of 1. Purely geometrically
-  // sqrt(2) might be a good value, but this works better for an unknown
-  // reason (favoring a and b traversing together).
-  static const double kMul00 = 0.90394786214451761;
+  // kMul00 is the cost multiplier for advancing a and b in sync. Advancing only
+  // one of them has a multiplier of 1. Values below 2 favor going in sync,
+  // since one sync step replaces two separate steps. Purely geometrically
+  // sqrt(2) might be a good value.
+  //
+  // The original value, 0.904, was optimized when the path search was greedy.
+  // That search left the diagonal too easily with values above 1, so a low
+  // value probably compensated for it. The path search now finds the cheapest
+  // of all paths that begin with a sync step, and should need less
+  // compensation, so Jyrki Alakuijala raised the value slightly. The new value
+  // is an educated guess: it has not been optimized or validated against
+  // listening tests.
+  //
+  // The value is kept below 1 because listeners expect both recordings to
+  // proceed at the same speed. The alignment should have some inertia towards
+  // equal time, and not follow every variation, be it noise or a real change of
+  // speed: listeners may hear such variations as defects, and following them
+  // too closely would hide them from the metric.
+  static const double kMul00 = 0.9375;  // 15/16, exact in binary.
 
   for (size_t spec_a_index = 1; spec_a_index < spec_a.num_steps;
        ++spec_a_index) {
@@ -595,25 +612,37 @@ std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
     }
   }
 
-  // Track the cheapest path through the cost matrix.
+  // Trace the cheapest path backwards, from the last cell to the first. The
+  // accumulated costs describe the best way to reach each cell from the start,
+  // so only a traversal in the opposite direction recovers the optimal path.
+  // Each step picks the predecessor that the recurrence above picked.
+  //
+  // Cells with exactly one zero index have infinite cost, so the trace arrives
+  // at {0, 0} through {1, 1}. If either spectrogram has a single step the path
+  // is just {0, 0}.
   std::vector<std::pair<size_t, size_t>> result;
-  std::pair<size_t, size_t> pos = {0, 0};
-  result.push_back(pos);
-  while (pos.first + 1 < spec_a.num_steps &&
-         pos.second + 1 < spec_b.num_steps) {
-    double min_cost = std::numeric_limits<double>::max();
-    for (const auto& test_pos :
-         {std::pair<size_t, size_t>{pos.first + 1, pos.second + 1},
-          std::pair<size_t, size_t>{pos.first + 1, pos.second},
-          std::pair<size_t, size_t>{pos.first, pos.second + 1}}) {
-      double cost = cost_matrix.get(test_pos.first, test_pos.second);
-      if (cost < min_cost) {
-        min_cost = cost;
-        pos = test_pos;
-      }
+  result.reserve(spec_a.num_steps + spec_b.num_steps);
+  size_t step_a = spec_a.num_steps - 1;
+  size_t step_b = spec_b.num_steps - 1;
+  while (step_a > 0 && step_b > 0) {
+    result.emplace_back(step_a, step_b);
+    const double cost_at_index =
+        HWY_DYNAMIC_DISPATCH(delta_norm)(spec_a, spec_b, step_a, step_b);
+    const double sync_cost = cost_matrix.get(step_a - 1, step_b - 1);
+    const double bwd_cost = cost_matrix.get(step_a - 1, step_b);
+    const double fwd_cost = cost_matrix.get(step_a, step_b - 1);
+    const double unsync_cost = std::min(bwd_cost, fwd_cost);
+    if (sync_cost + kMul00 * cost_at_index <= unsync_cost + cost_at_index) {
+      --step_a;
+      --step_b;
+    } else if (bwd_cost <= fwd_cost) {
+      --step_a;
+    } else {
+      --step_b;
     }
-    result.push_back(pos);
   }
+  result.emplace_back(0, 0);
+  std::reverse(result.begin(), result.end());
   return result;
 }
 

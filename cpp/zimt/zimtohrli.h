@@ -395,89 +395,62 @@ template <typename T>
 Spectrogram WindowMean(size_t num_steps, size_t num_channels,
                        size_t step_window, size_t channel_window,
                        T input_loader) {
-  Spectrogram tmp_a(num_steps, num_channels);
-  Spectrogram tmp_b(num_steps, num_channels);
+  Spectrogram result(num_steps, num_channels);
 
-  // Populate tmp_b with prefix sums across the step axis.
-  {
-    Span<float> channel_prefix_sum_data = tmp_b[0];
-    for (size_t channel_index = 0; channel_index < num_channels;
-         ++channel_index) {
-      channel_prefix_sum_data[channel_index] = input_loader(0, channel_index);
-    }
-  }
-  for (size_t step_index = 1; step_index < num_steps; ++step_index) {
-    Span<float> channel_prefix_sum_data = tmp_b[step_index];
-    Span<const float> channel_prev_prefix_sum_data = tmp_b[step_index - 1];
-    for (size_t channel_index = 0; channel_index < num_channels;
-         ++channel_index) {
-      channel_prefix_sum_data[channel_index] =
-          input_loader(step_index, channel_index) +
-          channel_prev_prefix_sum_data[channel_index];
-    }
-  }
+  // The prefix sums grow with the length of the signal, and the windowed sums
+  // are small differences between them. They are kept in double precision, since
+  // float would lose more and more of the windowed sums in longer signals.
 
-  // Populate tmp_a with windowed sums across the step axis using the prefix
-  // sums in tmp_b.
-  // 1: Copy the step_window first rows from tmp_b to tmp_a.
-  std::memcpy(tmp_a.values.get(), tmp_b.values.get(),
-              step_window * num_channels * sizeof(float));
-  // 2: Compute windowed sums by subtracting prefix sums from each other.
-  for (size_t step_index = step_window; step_index < num_steps; ++step_index) {
-    Span<const float> curr_window_sum_data = tmp_b[step_index];
-    Span<const float> prev_window_sum_data = tmp_b[step_index - step_window];
-    Span<float> channel_window_sum_data = tmp_a[step_index];
-    for (size_t channel_index = 0; channel_index < num_channels;
-         ++channel_index) {
-      channel_window_sum_data[channel_index] =
-          curr_window_sum_data[channel_index] -
-          prev_window_sum_data[channel_index];
-    }
-  }
-
+  // Prefix sums across the step axis, num_steps x num_channels.
+  std::vector<double> step_prefix_sums(num_steps * num_channels);
   for (size_t step_index = 0; step_index < num_steps; ++step_index) {
-    // Populate tmp_b with prefix sums across the channel axis of the windowed
-    // sums across the step axis in tmp_a.
-    {
-      Span<const float> channel_window_sum_data = tmp_a[step_index];
-      Span<float> step_prefix_sum_data = tmp_b[step_index];
-      step_prefix_sum_data[0] = channel_window_sum_data[0];
-      for (size_t channel_index = 1; channel_index < num_channels;
-           ++channel_index) {
-        step_prefix_sum_data[channel_index] =
-            step_prefix_sum_data[channel_index - 1] +
-            channel_window_sum_data[channel_index];
-      }
+    double* curr = step_prefix_sums.data() + step_index * num_channels;
+    for (size_t channel_index = 0; channel_index < num_channels;
+         ++channel_index) {
+      curr[channel_index] = input_loader(step_index, channel_index);
     }
-    // Populate tmp_a with windowed sums across steps-and-channels axes using
-    // the "prefix sums across the channel axis and windowed sums across the
-    // step axis" of tmp_b.
-    {
-      Span<const float> step_prefix_sum_data = tmp_b[step_index];
-      Span<float> step_window_sum_data = tmp_a[step_index];
-      std::memcpy(step_window_sum_data.data, step_prefix_sum_data.data,
-                  channel_window * sizeof(float));
-      for (size_t channel_index = channel_window; channel_index < num_channels;
+    if (step_index > 0) {
+      const double* prev = curr - num_channels;
+      for (size_t channel_index = 0; channel_index < num_channels;
            ++channel_index) {
-        step_window_sum_data[channel_index] =
-            step_prefix_sum_data[channel_index] -
-            step_prefix_sum_data[channel_index - channel_window];
+        curr[channel_index] += prev[channel_index];
       }
     }
   }
 
-  // Divide all windowed sums by step_window * channel_window to make them mean
-  // values.
-  const float reciprocal = 1.0 / (step_window * channel_window);
+  // Prefix sums across the channel axis, of the windowed sums across the step
+  // axis. The first element is 0, so that the sum of channels [i, j) is
+  // channel_prefix_sums[j] - channel_prefix_sums[i].
+  std::vector<double> channel_prefix_sums(num_channels + 1);
+  const double reciprocal = 1.0 / (step_window * channel_window);
   for (size_t step_index = 0; step_index < num_steps; ++step_index) {
-    Span<float> result_data = tmp_a[step_index];
+    const double* curr = step_prefix_sums.data() + step_index * num_channels;
+    // The first step_window steps have windows that start at the first step.
+    const double* prev =
+        step_index < step_window ? nullptr : curr - step_window * num_channels;
     for (size_t channel_index = 0; channel_index < num_channels;
          ++channel_index) {
-      result_data[channel_index] *= reciprocal;
+      const double window_sum =
+          curr[channel_index] - (prev == nullptr ? 0.0 : prev[channel_index]);
+      channel_prefix_sums[channel_index + 1] =
+          channel_prefix_sums[channel_index] + window_sum;
+    }
+    // Divide the windowed sums by step_window * channel_window to make them
+    // mean values, and only then round them to float.
+    Span<float> result_data = result[step_index];
+    for (size_t channel_index = 0; channel_index < num_channels;
+         ++channel_index) {
+      const size_t window_begin = channel_index < channel_window
+                                      ? 0
+                                      : channel_index + 1 - channel_window;
+      result_data[channel_index] = static_cast<float>(
+          (channel_prefix_sums[channel_index + 1] -
+           channel_prefix_sums[window_begin]) *
+          reciprocal);
     }
   }
 
-  return tmp_a;
+  return result;
 }
 
 float NSIM(const Spectrogram& a, const Spectrogram& b,
@@ -490,6 +463,11 @@ float NSIM(const Spectrogram& a, const Spectrogram& b, size_t step_window,
 
 // Computes the DTW (https://en.wikipedia.org/wiki/Dynamic_time_warping)
 // between two arrays.
+//
+// Accumulates costs from the first steps to the last, then traces the cheapest
+// path from the last steps back to the first. The returned path is in
+// increasing order and, if both spectrograms have at least two steps, runs from
+// the first step pair to the last.
 std::vector<std::pair<size_t, size_t>> DTW(const Spectrogram& spec_a,
                                            const Spectrogram& spec_b);
 
